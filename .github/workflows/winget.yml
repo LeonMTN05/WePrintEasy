@@ -4,9 +4,11 @@ name: winget
 #   1. Installer vom GitHub-Release laden, gegen SHA256SUMS.txt und den Herkunftsnachweis pruefen
 #   2. Manifeste aus installer/winget erzeugen (tools/New-WingetManifest.ps1), Artefakt am Lauf
 #   3. winget validate, dann das Setup unbeaufsichtigt installieren und deinstallieren wie winget
-#   4. mit wingetcreate einreichen. Nur mit dem Secret WINGET_TOKEN: klassisches Token (Bereich
-#      public_repo) eines GitHub-Kontos, das die Microsoft-CLA unterschrieben hat; den Fork von
-#      winget-pkgs legt wingetcreate in diesem Konto selbst an. Ohne Secret: nur Schritte 1-3.
+#   4. mit wingetcreate einreichen. Nur mit dem Secret WINGET_TOKEN: klassisches Token (Bereiche
+#      public_repo und workflow) eines GitHub-Kontos, das die Microsoft-CLA unterschrieben hat; den
+#      Fork von winget-pkgs legt wingetcreate in diesem Konto selbst an. Ohne Secret: nur Schritte 1-3.
+#      workflow braucht es, weil der Abgleich des Forks auch die Workflow-Dateien von winget-pkgs
+#      aktualisiert - ohne diesen Bereich lehnt GitHub den Abgleich ab (HTTP 422).
 # Startet nach jedem Release aus release.yml; manuell z. B. fuer eine schon veroeffentlichte Version.
 # Ein Release, dessen Installer nach dem Einreichen neu gebaut wurde, hat eine andere Pruefsumme -
 # dann den Pull Request in winget-pkgs von Hand korrigieren (wingetcreate submit --replace).
@@ -142,7 +144,7 @@ jobs:
             $sha = gh api "repos/microsoft/winget-pkgs/branches/$branch" --jq .commit.sha
             gh api "repos/$fork/compare/$sha...$branch" --jq '"Nur im Fork (geht verloren): \(.ahead_by) Commit(s)"' 2>&1 | Write-Host
             gh api -X PATCH "repos/$fork/git/refs/heads/$branch" -f "sha=$sha" -F force=true 2>&1 | Write-Host
-            if ($LASTEXITCODE -ne 0) { throw "Fork $fork konnte nicht auf $sha gesetzt werden (Token braucht Schreibrecht, public_repo)." }
+            if ($LASTEXITCODE -ne 0) { throw "Fork $fork konnte nicht auf $sha gesetzt werden (Token braucht die Bereiche public_repo und workflow)." }
           }
           gh api "repos/$fork/branches/$branch" --jq '"Fork nachher: \(.commit.sha)"'
 
