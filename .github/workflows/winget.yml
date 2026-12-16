@@ -112,6 +112,40 @@ jobs:
         shell: pwsh
         run: ./tests/Test-Setup.ps1 -InstallerPath "dist/WePrintEasy-Setup-$env:VERSION.exe" -ManifestPath (Join-Path $env:MANIFEST_DIR "$env:PACKAGE_ID.installer.yaml")
 
+      # wingetcreate bricht mit "The forked repository could not be synced with the upstream commits" ab,
+      # wenn der Fork nicht mehr sauber auf microsoft/winget-pkgs aufsetzt. Deshalb den Fork vorher selbst
+      # mit dem Token des Kontos abgleichen (erst Merge mit dem Original, sonst Standardbranch auf dessen
+      # Stand setzen - der Standardbranch eines Forks ist nur ein Spiegel, Branches fuer Pull Requests
+      # bleiben unberuehrt) und den Zustand ins Protokoll schreiben.
+      - name: Fork von winget-pkgs abgleichen
+        if: env.SUBMIT == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { Write-Host '::notice::Secret WINGET_TOKEN fehlt - kein Abgleich.'; exit 0 }
+          $me = gh api user --jq .login
+          if ($LASTEXITCODE -ne 0 -or -not $me) { throw 'WINGET_TOKEN: Konto nicht lesbar (Token ungueltig oder abgelaufen).' }
+          $fork = "$me/winget-pkgs"
+          $info = gh api "repos/$fork" --jq '[.fork, .parent.full_name, .default_branch] | join(" ")' 2> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host "::notice::Kein Fork $fork - wingetcreate legt ihn selbst an."; exit 0 }
+          $f = $info -split ' '
+          if ($f[0] -ne 'true' -or $f[1] -ne 'microsoft/winget-pkgs') { throw "$fork ist kein Fork von microsoft/winget-pkgs ($info)." }
+          $branch = $f[2]
+          Write-Host "Fork $fork, Standardbranch $branch"
+          gh api "repos/$fork/branches/$branch" --jq '"Fork vorher: \(.commit.sha)"'
+          gh api "repos/microsoft/winget-pkgs/branches/$branch" --jq '"Original:     \(.commit.sha)"'
+
+          gh api -X POST "repos/$fork/merge-upstream" -f "branch=$branch" 2>&1 | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Merge mit dem Original nicht moeglich - $branch des Forks wird auf den Stand des Originals gesetzt."
+            $sha = gh api "repos/microsoft/winget-pkgs/branches/$branch" --jq .commit.sha
+            gh api "repos/$fork/compare/$sha...$branch" --jq '"Nur im Fork (geht verloren): \(.ahead_by) Commit(s)"' 2>&1 | Write-Host
+            gh api -X PATCH "repos/$fork/git/refs/heads/$branch" -f "sha=$sha" -F force=true 2>&1 | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw "Fork $fork konnte nicht auf $sha gesetzt werden (Token braucht Schreibrecht, public_repo)." }
+          }
+          gh api "repos/$fork/branches/$branch" --jq '"Fork nachher: \(.commit.sha)"'
+
       - name: Bei winget einreichen
         if: env.SUBMIT == 'true'
         shell: pwsh
